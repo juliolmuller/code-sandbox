@@ -1,24 +1,39 @@
 FROM alpine:latest AS base
-
 ENV NODE_ENV="development"
-
 # where the incoming source code will be saved temporarily
 ENV SANDBOX_DIR="/tmp/sandbox"
 
-RUN apk add --no-cache bash bash-doc bash-completion
-RUN apk add --no-cache build-base
-RUN apk add --no-cache bash
-RUN apk add --no-cache curl
-RUN apk add --no-cache openjdk11
-RUN apk add --no-cache php7
-RUN apk add --no-cache nodejs npm
-RUN apk add --no-cache python3 py3-pip
+# Install all base packages and dependencies in a single layer
+# This is more efficient and includes the 'wget' needed for the next step
+RUN apk add --no-cache \
+    bash \
+    bash-doc \
+    bash-completion \
+    build-base \
+    curl \
+    openjdk11 \
+    php83 \
+    nodejs \
+    npm \
+    python3 \
+    py3-pip \
+    binutils \
+    wget \
+    dos2unix
 
+
+# Instalar bibliotecas Python
+RUN pip3 install --no-cache-dir --break-system-packages \
+    requests \
+    pandas \
+    numpy
+
+# Install Free Pascal (FPC)
 ENV FPC_VERSION="3.2.2"
 ENV FPC_ARCH="x86_64-linux"
-RUN apk add --no-cache binutils && \
-    cd /tmp && \
-    wget "ftp://ftp.hu.freepascal.org/pub/fpc/dist/${FPC_VERSION}/${FPC_ARCH}/fpc-${FPC_VERSION}.${FPC_ARCH}.tar" -O fpc.tar && \
+RUN cd /tmp && \
+    # Use the reliable SourceForge HTTPS mirror instead of the failing FTP link
+    wget "https://sourceforge.net/projects/freepascal/files/Linux/${FPC_VERSION}/fpc-${FPC_VERSION}.${FPC_ARCH}.tar/download" -O fpc.tar && \
     tar xf "fpc.tar" && \
     cd "fpc-${FPC_VERSION}.${FPC_ARCH}" && \
     rm demo* doc* && \
@@ -39,25 +54,28 @@ WORKDIR /app/sandbox
 
 COPY package.json ./
 RUN npm install
+
 COPY ./ ./
 
-
+# Converter line endings E dar permissão
+RUN find scripts -type f -name "*.sh" -exec dos2unix {} \; && \
+    chmod +x scripts/*/*.sh
 
 ################################
 # To be run only in production #
 ################################
 FROM base AS production
-
 ENV NODE_ENV="production"
-
 # how many milliseconds maximum the server will spend in a shell execution
 ENV SANDBOX_TIMEOUT=10000
 
 RUN npm install -g pm2
-
 RUN rm build/ -rf
 RUN npm run build
 
-EXPOSE $PORT
+# Garantir line endings corretos no production também
+RUN find scripts -type f -name "*.sh" -exec dos2unix {} \; && \
+    chmod +x scripts/*/*.sh
 
+EXPOSE 4444
 CMD ["pm2-runtime", "start", "build/index.js"]
